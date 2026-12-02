@@ -40,7 +40,7 @@ export default async (request) => {
 
     const ids = [...new Set(requested.map((item) => item.id))];
     const query = new URLSearchParams({
-      select: "id,name,price,available",
+      select: "id,name,price,available,image_url",
       id: `in.(${ids.join(",")})`,
       available: "eq.true"
     });
@@ -88,7 +88,7 @@ export default async (request) => {
         price_data: {
           currency: "usd",
           unit_amount: amount,
-          product_data: { name: product.name }
+          product_data: { name: product.name, ...(product.id ? { metadata: { wrc_product_id: String(product.id) } } : {}), ...(typeof product.image_url === "string" && /^https:\/\//i.test(product.image_url) && product.image_url.length <= 2048 ? { images: [product.image_url] } : {}) }
         }
       };
     });

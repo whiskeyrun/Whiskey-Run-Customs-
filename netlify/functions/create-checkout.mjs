@@ -27,7 +27,7 @@ export default async (request) => {
       const id = String(item.id ?? "");
       // Accept the cart's original quantity field (qty) and the API alias.
       const quantity = Number(item.quantity ?? item.qty);
-      const validId = /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+      const validId = /^[a-zA-Z0-9_-]{1,160}$/.test(id);
       if (!validId || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
         throw new Error("One or more cart items are invalid.");
       }
@@ -38,13 +38,13 @@ export default async (request) => {
       };
     });
 
-    const ids = [...new Set(requested.map((item) => item.id))];
+    const ids = [...new Set(requested.filter(item => !item.id.startsWith("wrcLS_")).map((item) => item.id))];
     const query = new URLSearchParams({
       select: "id,name,price,available,image_url",
       id: `in.(${ids.join(",")})`,
       available: "eq.true"
     });
-    const productResponse = await fetch(
+    const productResponse = ids.length ? await fetch(
       `${supabaseUrl.endsWith("/") ? supabaseUrl.slice(0, -1) : supabaseUrl}/rest/v1/products?${query.toString()}`,
       {
         headers: {
@@ -53,14 +53,14 @@ export default async (request) => {
           Accept: "application/json"
         }
       }
-    );
+    ) : null;
 
-    if (!productResponse.ok) {
+    if (productResponse && !productResponse.ok) {
       console.error("Supabase product lookup failed:", productResponse.status, await productResponse.text());
       throw new Error("Unable to verify cart products.");
     }
 
-    const productRows = await productResponse.json();
+    const productRows = productResponse ? await productResponse.json() : [];
     const productMap = new Map(productRows.map((product) => [String(product.id), product]));
 
     // Preserve the original fixed-price storefront items even if they were
@@ -75,7 +75,18 @@ export default async (request) => {
       Object.values(originalFixedProducts).map((product) => [product.name.toLowerCase(), product])
     );
 
+    const customWoods = ['Ambrosia Maple', 'Maple', 'Walnut', 'Cherry', 'Sapele'];
+    const customColors = ['Blue', 'Red', 'Green', 'Purple', 'Gold', 'Black', 'White', 'Turquoise', 'Custom'];
     const line_items = requested.map(({ id, quantity, name }) => {
+      if (id.startsWith("wrcLS_")) {
+        const match = /^wrcLS_(\d{2,5})_([0-4])_([0-8])_([0-9a-f]{0,120})$/.exec(id);
+        if (!match) throw new Error("Invalid custom cart item.");
+        const diameter = Number(match[1]), wood = customWoods[Number(match[2])], colorIndex = Number(match[3]);
+        if ((! [12,14,16,18,20,22,24].includes(diameter) && diameter <= 24) || diameter > 99999 || match[4].length % 2 || (colorIndex !== 8 && match[4])) throw new Error("Invalid custom cart options.");
+        const color = colorIndex === 8 ? Buffer.from(match[4], "hex").toString("utf8").trim() : customColors[colorIndex];
+        if (!color || color.length > 40 || /[\x00-\x1f\x7f]/.test(color)) throw new Error("Invalid custom cart color.");
+        return { quantity, price_data: { currency: "usd", unit_amount: diameter * 1000, product_data: { name: `Custom Fractal Burned Lazy Susan — ${diameter} inch / ${wood} / ${color}`, description: "Made to order; allow 2–4 weeks before shipping.", images: [new URL("/custom-lazy-susan.webp", request.url).href] } } };
+      }
       const product = productMap.get(id) ||
         originalFixedProducts[id] ||
         originalFixedProductsByName.get(name.toLowerCase());
